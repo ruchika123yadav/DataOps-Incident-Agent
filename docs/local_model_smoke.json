@@ -1,0 +1,15 @@
+{
+  "model": "Qwen2.5-1.5B-Instruct Q4_K_M",
+  "engine": "llama-cpp-python local server",
+  "status": "complete",
+  "plan": {
+    "tool": "lookup_run",
+    "run_id": "R-103"
+  },
+  "report": "R-103 is failed (billing_daily). Error: RECONCILIATION_FAILED.",
+  "trace": [
+    "Selected lookup_run",
+    "Executed allowlisted read-only query; 1 rows",
+    "Prepared report directly from tool evidence"
+  ]
+}

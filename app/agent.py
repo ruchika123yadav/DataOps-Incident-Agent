@@ -5,6 +5,8 @@ import os
 import json
 from langgraph.graph import StateGraph, START, END
 from langchain_core.messages import HumanMessage,SystemMessage
+from langchain_core.prompts import ChatPromptTemplate
+from openai import BadRequestError
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel,Field,ValidationError
 from .store import execute,TOOLS
@@ -55,12 +57,22 @@ def make_graph(db,model=None):
             else:
                 llm=model or ChatOpenAI(model=os.getenv("LOCAL_MODEL","qwen2.5:7b"),
                     base_url=os.getenv("LOCAL_LLM_URL","http://localhost:11434/v1"),api_key="local-only",
-                    temperature=0,timeout=90,max_retries=0)
-                response=llm.bind_tools(SCHEMAS).invoke([
-                    SystemMessage(content="Choose exactly one read-only diagnostic tool for the question. Never request arbitrary SQL. If unrelated, don't call a tool."),
-                    HumanMessage(content=state["question"])])
-                calls=response.tool_calls
+                    temperature=0,timeout=90,max_tokens=250,max_retries=0)
+                try:
+                    response=llm.bind_tools(SCHEMAS).invoke([
+                        SystemMessage(content="Choose exactly one read-only diagnostic tool for the question. Never request arbitrary SQL. If unrelated, don't call a tool."),
+                        HumanMessage(content=state["question"])])
+                    calls=response.tool_calls
+                except BadRequestError:
+                    calls=[]
                 selected=Plan(tool=calls[0]["name"],**calls[0]["args"]) if len(calls)==1 else None
+                # Free local engines vary in native tool support. JSON planning is
+                # still model-driven and checked against the same tool allowlist.
+                if not calls:
+                    prompt=ChatPromptTemplate.from_messages([
+                        ("system","Return JSON with tool and run_id. Choose one tool: recent_failures (failed jobs), pipeline_health (status summary), reconcile_batches (row counts), lookup_run (particular run ID). For lookup_run copy the exact R-number from the question. For all other tools use null run_id. For unrelated queries use null tool and null run_id. Never supply SQL."),
+                        ("human","{question}")])
+                    selected=(prompt|llm.with_structured_output(Plan,method="json_mode")).invoke({"question":state["question"]})
             if not selected or selected.tool=="lookup_run" and not selected.run_id:
                 return {"status":"clarify","trace":["No valid tool selected"],"report":"Ask about pipeline health, recent failures, reconciliation, or a run ID.","plan":{}}
             return {"plan":selected.model_dump(),"trace":[f"Selected {selected.tool}"],"status":"planned"}
